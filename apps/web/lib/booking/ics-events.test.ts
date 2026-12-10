@@ -37,6 +37,36 @@ SUMMARY:Standup
 END:VEVENT
 END:VCALENDAR`;
 
+// A daily series where one occurrence is MOVED and a later one is CANCELLED via
+// RECURRENCE-ID overrides. The old times must free up; only the real busy
+// instants remain.
+const OVERRIDE_ICS = `BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//dayotter test//EN
+BEGIN:VEVENT
+UID:override@test
+DTSTART:20260711T100000Z
+DTEND:20260711T103000Z
+RRULE:FREQ=DAILY;COUNT=3
+SUMMARY:Series
+END:VEVENT
+BEGIN:VEVENT
+UID:override@test
+RECURRENCE-ID:20260712T100000Z
+DTSTART:20260712T140000Z
+DTEND:20260712T143000Z
+SUMMARY:Series (moved to 2pm)
+END:VEVENT
+BEGIN:VEVENT
+UID:override@test
+RECURRENCE-ID:20260713T100000Z
+DTSTART:20260713T100000Z
+DTEND:20260713T103000Z
+STATUS:CANCELLED
+SUMMARY:Series (cancelled)
+END:VEVENT
+END:VCALENDAR`;
+
 describe("parseIcsEvents (@dayotter/calendar)", () => {
   it("maps a plain VEVENT with a stable UID id and metadata", () => {
     const single = parseIcsEvents(ICS, FROM, TO).find((e) => e.externalEventId === "single@test");
@@ -66,6 +96,16 @@ describe("parseIcsEvents (@dayotter/calendar)", () => {
     expect(standups.every((e) => e.isRecurring)).toBe(true);
     expect(new Set(standups.map((e) => e.externalEventId)).size).toBe(3);
     expect(standups.map((e) => e.externalEventId)).toContain("daily@test#2026-07-11T09:00:00.000Z");
+  });
+
+  it("frees the old time of a moved occurrence and a cancelled one (RECURRENCE-ID)", () => {
+    const starts = parseIcsEvents(OVERRIDE_ICS, FROM, TO)
+      .filter((e) => e.recurringEventId === "override@test")
+      .map((e) => e.start.toISOString())
+      .sort();
+    // Jul 12 moved 10:00 -> 14:00 (old time freed); Jul 13 10:00 cancelled (freed).
+    // Only Jul 11 10:00 and the moved Jul 12 14:00 stay busy - nothing double-counted.
+    expect(starts).toEqual(["2026-07-11T10:00:00.000Z", "2026-07-12T14:00:00.000Z"]);
   });
 
   it("returns [] for junk input", () => {

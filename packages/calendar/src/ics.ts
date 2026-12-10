@@ -83,7 +83,10 @@ interface RawVEvent {
   status?: string;
   rrule?: { between: (a: Date, b: Date, inc?: boolean) => Date[] };
   exdate?: Record<string, unknown>;
-  recurrences?: Record<string, { start?: unknown; end?: unknown }>;
+  recurrences?: Record<
+    string,
+    { start?: unknown; end?: unknown; recurrenceid?: unknown; status?: unknown }
+  >;
 }
 
 /**
@@ -132,6 +135,16 @@ export function parseIcsEvents(icsText: string, from: Date, to: Date): SyncedEve
           .map((d) => asDate(d)?.getTime())
           .filter((t): t is number => t != null),
       );
+      // Occurrences replaced by a moved or cancelled instance (RECURRENCE-ID) must
+      // be dropped from the rule expansion. node-ical still returns the original
+      // from rrule.between AND exposes the override in `recurrences`, so without
+      // this both the old and new time would show busy, and a cancelled one would
+      // never free up. Skip the overridden originals, the same way EXDATEs are.
+      const overridden = new Set(
+        Object.values(ev.recurrences ?? {})
+          .map((r) => asDate(r.recurrenceid)?.getTime())
+          .filter((t): t is number => t != null),
+      );
       for (const raw of ev.rrule.between(from, to, true)) {
         const occ = asDate(raw);
         if (!occ) continue;
@@ -139,7 +152,13 @@ export function parseIcsEvents(icsText: string, from: Date, to: Date): SyncedEve
         // tz offset (it treats the UTC dtstart as wall-clock). Undo that so the
         // instant is correct regardless of where this runs. (UTC server → no-op.)
         const oStart = new Date(occ.getTime() + occ.getTimezoneOffset() * 60_000);
-        if (exdates.has(oStart.getTime()) || exdates.has(occ.getTime())) continue;
+        if (
+          exdates.has(oStart.getTime()) ||
+          exdates.has(occ.getTime()) ||
+          overridden.has(oStart.getTime()) ||
+          overridden.has(occ.getTime())
+        )
+          continue;
         const oEnd = new Date(oStart.getTime() + durationMs);
         out.push({
           ...base,
@@ -151,7 +170,9 @@ export function parseIcsEvents(icsText: string, from: Date, to: Date): SyncedEve
         });
       }
       // Moved/overridden instances (RECURRENCE-ID) node-ical exposes separately.
+      // A cancelled override frees its slot, so don't add it back as busy.
       for (const r of Object.values(ev.recurrences ?? {})) {
+        if (r.status === "CANCELLED") continue;
         const rs = asDate(r.start);
         const re = asDate(r.end) ?? (rs ? new Date(rs.getTime() + durationMs) : null);
         if (rs && re && overlaps(rs, re)) {
