@@ -15,7 +15,7 @@
     "google-auth-library": "^9.15.0",
     "googleapis": "^144.0.0",
     "ical-generator": "^8.0.1",
-    "node-ical": "^0.20.1",
+    "node-ical": "^0.20.0",
     "tsdav": "^2.1.2"
   },
   "devDependencies": {
