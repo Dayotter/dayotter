@@ -1,6 +1,7 @@
 import { BookingError, type CreateBookingInput, createBooking } from "@/lib/booking/create-booking";
 import { isoDateTimeWithOffset } from "@/lib/booking/time-block";
 import { withApiKey } from "@/lib/server/api-key";
+import { apiEventType } from "@/lib/server/api-scope";
 import { env } from "@/lib/server/env";
 import { and, eq, getDb, schema } from "@dayotter/db";
 import { NextResponse } from "next/server";
@@ -27,6 +28,8 @@ const body = z.object({
   guests: z.array(z.string().email()).max(20).optional(),
   notes: z.string().max(2000).optional(),
   durationMinutes: z.number().int().min(5).max(1440).optional(),
+  /** One of the event type's offered location types (multi-location events). */
+  location: z.string().min(1).max(50).optional(),
   /** How long to reserve the slot, in seconds (default 5 min, max 30 min). */
   ttlSeconds: z.number().int().min(MIN_TTL_SECONDS).max(MAX_TTL_SECONDS).optional(),
 });
@@ -46,14 +49,8 @@ export const POST = withApiKey(async (caller, request) => {
     );
   }
 
-  // Only the caller's own event types can be held via their key.
-  const eventType = await getDb().query.eventTypes.findFirst({
-    where: and(
-      eq(schema.eventTypes.id, parsed.data.eventTypeId),
-      eq(schema.eventTypes.ownerId, caller.userId),
-    ),
-    columns: { id: true, maxAttendees: true },
-  });
+  // Only the caller's own event types, or their teams', can be held via their key.
+  const eventType = await apiEventType(caller.userId, parsed.data.eventTypeId);
   if (!eventType) return NextResponse.json({ error: "Event type not found" }, { status: 404 });
   // Group events share one slot, so a single-slot hold is meaningless there -
   // capacity is only ever enforced on confirmed seats. Reject rather than mislead.
@@ -71,6 +68,7 @@ export const POST = withApiKey(async (caller, request) => {
     guests: parsed.data.guests,
     notes: parsed.data.notes,
     durationMinutes: parsed.data.durationMinutes,
+    location: parsed.data.location,
     hold: { ttlSeconds: parsed.data.ttlSeconds ?? DEFAULT_TTL_SECONDS },
   };
 

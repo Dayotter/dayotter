@@ -1,6 +1,6 @@
 import { getEventTypeAvailability } from "@/lib/booking/availability";
 import { withApiKey } from "@/lib/server/api-key";
-import { and, eq, getDb, schema } from "@dayotter/db";
+import { apiEventType } from "@/lib/server/api-scope";
 import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
@@ -11,11 +11,8 @@ const MAX_WINDOW_MS = 62 * 86_400_000; // ~2 months per request
 export const GET = withApiKey(async (caller, request, ctx: { params: Promise<{ id: string }> }) => {
   const { id } = await ctx.params;
 
-  // Scope to the caller's own event types (no cross-tenant availability leak).
-  const owned = await getDb().query.eventTypes.findFirst({
-    where: and(eq(schema.eventTypes.id, id), eq(schema.eventTypes.ownerId, caller.userId)),
-    columns: { id: true },
-  });
+  // Scope to the caller's own and team event types (no cross-tenant availability leak).
+  const owned = await apiEventType(caller.userId, id);
   if (!owned) return NextResponse.json({ error: "Event type not found" }, { status: 404 });
 
   const url = new URL(request.url);

@@ -1,6 +1,7 @@
 import { BookingError, type CreateBookingInput, createBooking } from "@/lib/booking/create-booking";
 import { isoDateTimeWithOffset } from "@/lib/booking/time-block";
 import { withApiKey } from "@/lib/server/api-key";
+import { apiEventType } from "@/lib/server/api-scope";
 import { env } from "@/lib/server/env";
 import { and, desc, eq, getDb, schema } from "@dayotter/db";
 import { NextResponse } from "next/server";
@@ -69,9 +70,12 @@ const body = z.object({
   guests: z.array(z.string().email()).max(20).optional(),
   notes: z.string().max(2000).optional(),
   durationMinutes: z.number().int().min(5).max(1440).optional(),
+  /** One of the event type's offered location types (multi-location events). */
+  location: z.string().min(1).max(50).optional(),
 });
 
-/** POST /api/v1/bookings - create a booking programmatically on your own event type. */
+/** POST /api/v1/bookings - create a booking programmatically on your own event
+ * type, or on a team event type you're a member of (round-robin picks the host). */
 export const POST = withApiKey(async (caller, request) => {
   const parsed = body.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
@@ -81,14 +85,8 @@ export const POST = withApiKey(async (caller, request) => {
     );
   }
 
-  // Only the caller's own event types can be booked via their key.
-  const eventType = await getDb().query.eventTypes.findFirst({
-    where: and(
-      eq(schema.eventTypes.id, parsed.data.eventTypeId),
-      eq(schema.eventTypes.ownerId, caller.userId),
-    ),
-    columns: { id: true, price: true },
-  });
+  // Only the caller's own event types, or their teams', can be booked via their key.
+  const eventType = await apiEventType(caller.userId, parsed.data.eventTypeId);
   if (!eventType) return NextResponse.json({ error: "Event type not found" }, { status: 404 });
   if (eventType.price && eventType.price > 0) {
     return NextResponse.json(
@@ -104,6 +102,7 @@ export const POST = withApiKey(async (caller, request) => {
     guests: parsed.data.guests,
     notes: parsed.data.notes,
     durationMinutes: parsed.data.durationMinutes,
+    location: parsed.data.location,
   };
 
   try {
