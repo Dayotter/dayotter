@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   calendarLocationFields,
   eventTypeInputSchema,
+  isVideoLocation,
   validateZoomDetail,
 } from "./event-type-input";
 
@@ -165,5 +166,15 @@ describe("validateZoomDetail", () => {
         true,
       ),
     ).toBeNull();
+  });
+});
+
+describe("isVideoLocation", () => {
+  it("treats only video platforms as swappable for the host's preference", () => {
+    expect(isVideoLocation("google_meet")).toBe(true);
+    expect(isVideoLocation("zoom")).toBe(true);
+    expect(isVideoLocation("phone")).toBe(false);
+    expect(isVideoLocation("in_person")).toBe(false);
+    expect(isVideoLocation(null)).toBe(false);
   });
 });
