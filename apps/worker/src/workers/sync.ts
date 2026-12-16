@@ -5,6 +5,7 @@ import { and, eq, getDb, inArray, schema, sql } from "@dayotter/db";
 import { adapterForConnection } from "@dayotter/integrations";
 import { QUEUE_NAMES, type SyncJob, connection } from "@dayotter/jobs";
 import { Worker } from "bullmq";
+import { cancelBookingsForDeletedEvents } from "./calendar-cancel";
 
 /** Rolling window we keep the free/busy cache warm for. */
 const SYNC_WINDOW_DAYS = 90;
@@ -80,7 +81,7 @@ export function startSyncWorker(): Worker<SyncJob> {
  * events only). Both are written from the same adapter output in one pass, so
  * they can't drift.
  */
-async function syncCalendar(
+export async function syncCalendar(
   adapter: CalendarAdapter,
   cal: CalendarRow,
   windowStart: Date,
@@ -115,6 +116,9 @@ async function syncCalendar(
           inArray(schema.calendarEvents.externalEventId, deleted),
         ),
       );
+    // Deleted at the provider = cancelled by the host, also after a full resync
+    // (its second pass lists the events cancelled while the cursor was invalid).
+    await cancelBookingsForDeletedEvents(cal.id, deleted);
   }
 
   for (const events of chunk(result.events, WRITE_BATCH)) {
