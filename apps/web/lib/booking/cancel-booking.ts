@@ -2,11 +2,10 @@ import { env } from "@/lib/server/env";
 import { logger } from "@dayotter/core";
 import { and, eq, getDb, gte, ne, schema } from "@dayotter/db";
 import { bookingCancellation, resolveEmailLocale, sendEmail } from "@dayotter/emails";
+import { finishCancellation } from "@dayotter/jobs";
 import { deleteBookingFromCalendar } from "../calendar/host-calendar";
 import { restoreCredit } from "../packages/credits";
 import { paymentsEnabled, refundPayment } from "../payments/stripe";
-import { fanOutBookingLifecycle } from "./lifecycle";
-import { clearBookingReminders } from "./reminders";
 
 /**
  * Cancel a booking by its public uid: mark cancelled, remove the calendar event,
@@ -60,68 +59,9 @@ export async function cancelBooking(uid: string, reason?: string): Promise<boole
   // Remove from the host's calendar (best-effort).
   const guestsNotifiedByCalendar = await deleteBookingFromCalendar(booking.id);
 
-  // Cancel any pending reminder jobs.
-  await clearBookingReminders(booking.id);
-
-  // Release travel / prep / buffer blocks this booking reserved (else the time
-  // stays blocked forever).
-  await db
-    .delete(schema.timeBlocks)
-    .where(eq(schema.timeBlocks.bookingId, booking.id))
-    .catch(() => {});
-
-  // Smart rescheduling: if the host opted in, reclaim a cancelled FUTURE 1:1's
-  // freed time as a focus block rather than re-opening it for booking. Group
-  // events are skipped (other attendees may still hold the slot). Standalone
-  // block (no bookingId) so the host can drop it from the block manager.
-  if (booking.hostId && !booking.isGroup && booking.startsAt.getTime() > Date.now()) {
-    const prefs = await db.query.userPreferences.findFirst({
-      where: eq(schema.userPreferences.userId, booking.hostId),
-      columns: { reclaimCancelledTime: true },
-    });
-    if (prefs?.reclaimCancelledTime) {
-      await db
-        .insert(schema.timeBlocks)
-        .values({
-          userId: booking.hostId,
-          title: "Focus (freed up)",
-          kind: "focus",
-          source: "reclaimed",
-          startsAt: booking.startsAt,
-          endsAt: booking.endsAt,
-        })
-        .catch((err) =>
-          logger.warn("reclaim focus block failed", { event: "reclaim_failed", err }),
-        );
-    }
-  }
-
-  if (booking.hostId) {
-    const startsAt = booking.startsAt.toISOString();
-    const endsAt = booking.endsAt.toISOString();
-    await fanOutBookingLifecycle(
-      "cancelled",
-      {
-        bookingId: booking.id,
-        uid,
-        hostId: booking.hostId,
-        eventTypeId: booking.eventTypeId,
-        title: booking.title,
-        startsAt,
-        endsAt,
-        attendees: booking.attendees.map((a) => ({ name: a.name, email: a.email })),
-        reason: reason ?? null,
-      },
-      {
-        uid,
-        eventTypeId: booking.eventTypeId,
-        title: booking.title,
-        startsAt,
-        endsAt,
-        reason: reason ?? null,
-      },
-    );
-  }
+  // Reminders, blocks, reclaimed focus time and the lifecycle fan-out (shared with
+  // the Google-side cancel in the worker).
+  await finishCancellation(booking, reason);
 
   // Notify attendees in the booker's chosen booking-page language (stored on the
   // booking); unknown/older rows fall back to the default locale.
