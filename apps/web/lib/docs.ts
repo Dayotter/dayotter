@@ -825,6 +825,13 @@ export const GUIDES: DocGuide[] = [
         ],
       },
       {
+        heading: "Team events and managing bookings",
+        paragraphs: [
+          "A key reaches your own event types and those of every team you belong to. GET /api/v1/event-types lists both (team ones carry a teamId), and booking a round-robin team event picks the host the same way the public page does. Pass location to choose one of an event type's offered locations.",
+          "GET /api/v1/bookings/{uid} returns a booking with its assigned host, location and meeting link. POST /api/v1/bookings/{uid}/reschedule with { start, reason } moves it, and POST /api/v1/bookings/{uid}/cancel with { reason } cancels it. Cancel is idempotent, so a retried call is always safe. POST /api/v1/bookings/{uid}/reassign hands a round-robin booking to another host who is free at the same time. Send { userId } to name the host, or leave it out and round-robin picks one. Team members can read and book team events. Moving, cancelling or reassigning a teammate's booking needs a team owner or admin.",
+        ],
+      },
+      {
         heading: "Webhooks",
         paragraphs: [
           "Register an endpoint URL and subscribe to booking.created, booking.rescheduled, and booking.cancelled. Each delivery is signed with an HMAC-SHA-256 signature over a timestamped body (Stripe-style), so you can verify authenticity and reject replays. Deliveries retry with backoff and record their terminal status.",
