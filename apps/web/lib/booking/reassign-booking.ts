@@ -182,6 +182,16 @@ export async function reassignBooking(
           timezone: booking.timezone,
         })
       : null;
+  // A Zoom booking moving to a host without Zoom would lose its link: fall back to
+  // a Meet link minted on the new host's calendar, and record the new platform.
+  let locationType = eventType.location;
+  if (locationType === "zoom" && !meetingUrl) {
+    locationType = "google_meet";
+    await db
+      .update(schema.bookings)
+      .set({ locationType: "google_meet", location: null })
+      .where(eq(schema.bookings.id, booking.id));
+  }
   const oldRefs = await db.query.bookingReferences.findMany({
     where: eq(schema.bookingReferences.bookingId, booking.id),
     columns: { id: true },
@@ -203,8 +213,11 @@ export async function reassignBooking(
       end: booking.endsAt,
       timezone: booking.timezone,
       attendees: booking.attendees.map((a) => ({ email: a.email, name: a.name ?? undefined })),
-      location: meetingUrl ?? eventType.locationDetail ?? undefined,
-      createConference: AUTO_CONFERENCE.includes(eventType.location),
+      location:
+        meetingUrl ??
+        (locationType === eventType.location ? eventType.locationDetail : null) ??
+        undefined,
+      createConference: AUTO_CONFERENCE.includes(locationType),
     });
     if (written) {
       meetingUrl = written.meetingUrl ?? meetingUrl;
