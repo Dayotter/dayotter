@@ -14,7 +14,7 @@ import {
 } from "./availability";
 import { BookingError, mapInsertError, validateResponses } from "./booking-logic";
 import { renderBookingTitle } from "./booking-title";
-import { resolveChosenLocation } from "./event-type-input";
+import { isVideoLocation, resolveChosenLocation } from "./event-type-input";
 import { finalizeConfirmedBooking } from "./finalize-booking";
 
 export { BookingError } from "./booking-logic";
@@ -254,8 +254,14 @@ export async function createBooking(input: CreateBookingInput): Promise<{
   // Falls back to the event type's fixed location when the host has no
   // connection for their preferred platform - a booking must never end up
   // without a link.
+  // Only a video choice follows the host: a booker who picked a phone call or an
+  // in-person meeting keeps it, or they'd get a video link they never asked for.
   let bookingLocation = finalLocation;
-  if (eventType.locationMode === "host_preference" && eventType.teamId) {
+  if (
+    eventType.locationMode === "host_preference" &&
+    eventType.teamId &&
+    isVideoLocation(finalLocation.type)
+  ) {
     const hostPrefs = await db.query.userPreferences.findFirst({
       where: eq(schema.userPreferences.userId, host.id),
       columns: { defaultLocationType: true },
