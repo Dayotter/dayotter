@@ -110,6 +110,30 @@ export async function connectZoom(
         lastError: null,
       },
     });
+  // A new authorization cancels the tokens Zoom gave earlier for the same Zoom
+  // user, so every other connection to that Zoom user needs the new ones too.
+  await shareCredentials(account.email || account.id, credentials);
+}
+
+/**
+ * Store credentials on every Zoom connection to the same Zoom user. Several
+ * DayOtter users can link one Zoom account, and Zoom keeps a single live refresh
+ * token per Zoom user and app: each refresh cancels the previous one. Without
+ * sharing, one user's refresh silently breaks meeting creation for the rest.
+ */
+async function shareCredentials(
+  externalAccountId: string,
+  credentials: ZoomCredentials,
+): Promise<void> {
+  await getDb()
+    .update(schema.conferencingConnections)
+    .set({ credentials: encryptJson(credentials), lastError: null })
+    .where(
+      and(
+        eq(schema.conferencingConnections.provider, "zoom"),
+        eq(schema.conferencingConnections.externalAccountId, externalAccountId),
+      ),
+    );
 }
 
 /** Whether the user has an active Zoom OAuth connection. */
@@ -125,26 +149,46 @@ export async function isZoomConnected(userId: string): Promise<boolean> {
   return Boolean(conn && conn.status === "active");
 }
 
-/** Refresh an expired access token and persist the rotated credentials. */
-async function refreshCredentials(
-  connectionId: string,
-  creds: ZoomCredentials,
-): Promise<ZoomCredentials> {
+/** Exchange a refresh token for new credentials. Throws on a non-2xx answer. */
+async function requestRefresh(refreshToken: string): Promise<ZoomCredentials> {
   const res = await fetch(TOKEN_URL, {
     method: "POST",
     headers: {
       authorization: `Basic ${basicAuth()}`,
       "content-type": "application/x-www-form-urlencoded",
     },
-    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: creds.refreshToken }),
+    body: new URLSearchParams({ grant_type: "refresh_token", refresh_token: refreshToken }),
   });
   if (!res.ok) throw new Error(`Zoom token refresh failed (${res.status})`);
-  const next = toCreds((await res.json()) as Parameters<typeof toCreds>[0]);
-  await getDb()
-    .update(schema.conferencingConnections)
-    .set({ credentials: encryptJson(next) })
-    .where(eq(schema.conferencingConnections.id, connectionId));
-  return next;
+  return toCreds((await res.json()) as Parameters<typeof toCreds>[0]);
+}
+
+/**
+ * Refresh an expired access token and store the rotated credentials on every
+ * connection to the same Zoom user. If Zoom refuses our refresh token, another
+ * connection (or a concurrent request) may already have rotated it: re-read the
+ * stored credentials and use those instead.
+ */
+async function refreshCredentials(
+  conn: { id: string; externalAccountId: string },
+  creds: ZoomCredentials,
+): Promise<ZoomCredentials> {
+  try {
+    const next = await requestRefresh(creds.refreshToken);
+    await shareCredentials(conn.externalAccountId, next);
+    return next;
+  } catch (err) {
+    const latest = await getDb().query.conferencingConnections.findFirst({
+      where: eq(schema.conferencingConnections.id, conn.id),
+      columns: { credentials: true },
+    });
+    const stored = latest ? decryptJson<ZoomCredentials>(latest.credentials) : null;
+    if (!stored || stored.refreshToken === creds.refreshToken) throw err;
+    if (Date.now() < stored.expiresAt) return stored;
+    const next = await requestRefresh(stored.refreshToken);
+    await shareCredentials(conn.externalAccountId, next);
+    return next;
+  }
 }
 
 /**
@@ -169,7 +213,7 @@ export async function createZoomMeeting(
 
   try {
     let creds = decryptJson<ZoomCredentials>(conn.credentials);
-    if (Date.now() >= creds.expiresAt) creds = await refreshCredentials(conn.id, creds);
+    if (Date.now() >= creds.expiresAt) creds = await refreshCredentials(conn, creds);
 
     const res = await fetch(`${API}/users/me/meetings`, {
       method: "POST",
