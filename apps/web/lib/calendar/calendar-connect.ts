@@ -12,11 +12,25 @@ import {
   fetchIcsFeed,
 } from "@dayotter/calendar";
 import { SsrfError, encryptJson } from "@dayotter/core";
-import { getDb, schema } from "@dayotter/db";
+import { and, eq, getDb, schema } from "@dayotter/db";
 import { enqueueSync } from "@dayotter/jobs";
 import { providerConfig } from "./providers";
 
 type Provider = "google" | "microsoft" | "apple" | "ics";
+
+/**
+ * Whether a newly connected calendar starts as the booking target. There is one
+ * target across all of a user's connections, so a new account's primary
+ * calendar only takes it when the user has none yet - connecting a second
+ * account must not add a second target.
+ */
+export function startsAsBookingTarget(
+  cal: Pick<ExternalCalendar, "primary">,
+  opts: { readOnly?: boolean; userHasTarget: boolean },
+): boolean {
+  if (opts.readOnly || opts.userHasTarget) return false;
+  return cal.primary ?? false;
+}
 
 /**
  * Store a connection + its calendars and enqueue an initial sync. Shared by the
@@ -55,6 +69,21 @@ async function persistConnection(params: {
 
   if (!connection) throw new Error("Failed to persist calendar connection");
 
+  const [existingTarget] = await db
+    .select({ id: schema.calendars.id })
+    .from(schema.calendars)
+    .innerJoin(
+      schema.calendarConnections,
+      eq(schema.calendars.connectionId, schema.calendarConnections.id),
+    )
+    .where(
+      and(
+        eq(schema.calendarConnections.userId, params.userId),
+        eq(schema.calendars.isTargetForBookings, true),
+      ),
+    )
+    .limit(1);
+
   for (const cal of params.externalCalendars) {
     await db
       .insert(schema.calendars)
@@ -64,7 +93,10 @@ async function persistConnection(params: {
         name: cal.name,
         color: cal.color,
         timezone: cal.timezone,
-        isTargetForBookings: params.readOnly ? false : (cal.primary ?? false),
+        isTargetForBookings: startsAsBookingTarget(cal, {
+          readOnly: params.readOnly,
+          userHasTarget: existingTarget !== undefined,
+        }),
         isReadOnly: params.readOnly ?? false,
       })
       .onConflictDoNothing({
