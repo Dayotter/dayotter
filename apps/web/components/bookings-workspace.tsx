@@ -18,6 +18,8 @@ export interface HistoryBooking {
   status: string;
   color: string | null;
   attendees: string[];
+  /** Notes the booker left on the booking (host-only view). */
+  notes?: string | null;
 }
 
 const STATUS_STYLES: Record<string, string> = {
@@ -190,6 +192,14 @@ function HistoryRow({ b, tz }: { b: HistoryBooking; tz: string }) {
         <p className="truncate text-xs text-[var(--color-muted)]">
           {b.attendees.join(", ") || "No attendees"}
         </p>
+        {b.notes ? (
+          <p
+            className="mt-1 line-clamp-2 whitespace-pre-line text-xs text-[var(--color-muted)]"
+            title={b.notes}
+          >
+            {b.notes}
+          </p>
+        ) : null}
       </div>
       {canReview ? (
         <div className="flex shrink-0 items-center gap-1.5">
