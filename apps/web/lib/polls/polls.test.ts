@@ -134,6 +134,23 @@ describe("poll participation", () => {
     expect(email.html).toContain("pat@example.com");
   });
 
+  it("shows the booker's notes, escaped, when given (host copy)", () => {
+    const email = bookingConfirmation({
+      eventTitle: "Planning",
+      start: new Date("2026-08-27T08:00:00Z"),
+      end: new Date("2026-08-27T08:30:00Z"),
+      timezone: "UTC",
+      hostName: "Sam",
+      attendeeName: "Alex",
+      manageUrl: "https://example.com/booking/x",
+      bookerNotes: "Call me on +2348000000000\nRace: <Senate>",
+    });
+
+    expect(email.text).toContain("Notes from the booker:\nCall me on +2348000000000\nRace: <Senate>");
+    expect(email.html).toContain("Notes from the booker:");
+    expect(email.html).toContain("Call me on +2348000000000<br/>Race: &lt;Senate&gt;");
+  });
+
   it("omits the booker/attendee lines when no one is named", () => {
     const email = bookingConfirmation({
       eventTitle: "Planning",
@@ -148,6 +165,7 @@ describe("poll participation", () => {
 
     expect(email.text).not.toContain("Booked by:");
     expect(email.text).not.toContain("Also attending:");
+    expect(email.text).not.toContain("Notes from the booker:");
   });
 
   it("fills the meeting-details placeholder with the generated link", () => {

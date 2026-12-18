@@ -32,6 +32,9 @@ export interface BookingEmailData {
   booker?: { name?: string; email: string };
   /** Additional people on the booking beyond the booker (guests). */
   addedAttendees?: { name?: string; email: string }[];
+  /** Notes the booker left on the booking. Pass them on the host's copy only:
+   * they can carry details meant for the host (phone number, context). */
+  bookerNotes?: string | null;
 }
 
 interface Rendered {
@@ -186,6 +189,8 @@ export function bookingConfirmation(d: BookingEmailData): Rendered {
       ? et(locale, "confirmation.location", { location: d.location })
       : "";
   const note = d.message ? messageParagraphs(d.message) : [];
+  const bookerNotes = d.bookerNotes?.trim() ?? "";
+  const notesLabel = et(locale, "confirmation.notes");
   // Who booked it + anyone added alongside them (shown when known).
   const extras = [
     d.booker ? et(locale, "confirmation.bookedBy", { person: personLabel(d.booker) }) : "",
@@ -200,7 +205,7 @@ export function bookingConfirmation(d: BookingEmailData): Rendered {
       title: d.eventTitle,
       date: formatEmailDateTimeShort(d.start, d.timezone, locale),
     }),
-    text: `${et(locale, "confirmation.textIntro")}\n\n${d.eventTitle}\n${et(locale, "confirmation.textWith", { host: d.hostName })}\n${extras.join("\n")}${extras.length > 0 ? "\n" : ""}${et(locale, "confirmation.textWhen", { when })}\n${where}\n${d.message ? `\n${d.message}\n` : ""}\n${et(locale, "confirmation.textManage", { url: d.manageUrl })}`,
+    text: `${et(locale, "confirmation.textIntro")}\n\n${d.eventTitle}\n${et(locale, "confirmation.textWith", { host: d.hostName })}\n${extras.join("\n")}${extras.length > 0 ? "\n" : ""}${et(locale, "confirmation.textWhen", { when })}\n${where}\n${d.message ? `\n${d.message}\n` : ""}${bookerNotes ? `\n${notesLabel}\n${bookerNotes}\n` : ""}\n${et(locale, "confirmation.textManage", { url: d.manageUrl })}`,
     html: shell(
       et(locale, "confirmation.heading"),
       [
@@ -212,6 +217,7 @@ export function bookingConfirmation(d: BookingEmailData): Rendered {
         `🗓 ${when}`,
         where ? `📍 ${esc(where)}` : "",
         ...note,
+        ...(bookerNotes ? [`<strong>${esc(notesLabel)}</strong>`, ...messageParagraphs(bookerNotes)] : []),
       ].filter(Boolean),
       { label: et(locale, "confirmation.cta"), url: d.manageUrl },
     ),

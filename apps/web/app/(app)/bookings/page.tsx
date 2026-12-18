@@ -25,6 +25,7 @@ export default async function BookingsPage() {
     status: b.status,
     color: b.eventType?.color ?? null,
     attendees: b.attendees.map((a) => a.name ?? a.email),
+    notes: b.description,
   }));
 
   return (
