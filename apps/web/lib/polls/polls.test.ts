@@ -146,7 +146,9 @@ describe("poll participation", () => {
       bookerNotes: "Call me on +2348000000000\nRace: <Senate>",
     });
 
-    expect(email.text).toContain("Notes from the booker:\nCall me on +2348000000000\nRace: <Senate>");
+    expect(email.text).toContain(
+      "Notes from the booker:\nCall me on +2348000000000\nRace: <Senate>",
+    );
     expect(email.html).toContain("Notes from the booker:");
     expect(email.html).toContain("Call me on +2348000000000<br/>Race: &lt;Senate&gt;");
   });

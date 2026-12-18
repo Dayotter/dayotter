@@ -217,7 +217,9 @@ export function bookingConfirmation(d: BookingEmailData): Rendered {
         `🗓 ${when}`,
         where ? `📍 ${esc(where)}` : "",
         ...note,
-        ...(bookerNotes ? [`<strong>${esc(notesLabel)}</strong>`, ...messageParagraphs(bookerNotes)] : []),
+        ...(bookerNotes
+          ? [`<strong>${esc(notesLabel)}</strong>`, ...messageParagraphs(bookerNotes)]
+          : []),
       ].filter(Boolean),
       { label: et(locale, "confirmation.cta"), url: d.manageUrl },
     ),
