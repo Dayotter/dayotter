@@ -2,6 +2,32 @@ import type { NewCalendarEvent } from "@dayotter/calendar";
 import { and, eq, getDb, schema } from "@dayotter/db";
 import { adapterForConnection } from "@dayotter/integrations";
 
+interface PickableCalendar {
+  isTargetForBookings: boolean;
+  isReadOnly: boolean;
+}
+
+/**
+ * Choose where a host's new bookings go. The booking target is one calendar
+ * across ALL of the host's connections, so look for it everywhere before
+ * falling back - otherwise the first connection's first writable calendar
+ * wins and the chosen target on a later connection is ignored. Never pick a
+ * read-only source (e.g. an ICS feed).
+ */
+export function pickTargetCalendar<T extends { calendars: PickableCalendar[] }>(
+  connections: T[],
+): { connection: T; calendar: T["calendars"][number] } | null {
+  for (const connection of connections) {
+    const calendar = connection.calendars.find((c) => c.isTargetForBookings && !c.isReadOnly);
+    if (calendar) return { connection, calendar };
+  }
+  for (const connection of connections) {
+    const calendar = connection.calendars.find((c) => !c.isReadOnly);
+    if (calendar) return { connection, calendar };
+  }
+  return null;
+}
+
 /** The calendar new bookings should be written to for a host, if any. */
 async function targetCalendar(userId: string) {
   const db = getDb();
@@ -12,15 +38,7 @@ async function targetCalendar(userId: string) {
     ),
     with: { calendars: true },
   });
-  for (const conn of connections) {
-    // Never write to a read-only source (e.g. an ICS feed) - pick a writable
-    // calendar: the chosen booking target if set, else the first writable one.
-    const cal =
-      conn.calendars.find((c) => c.isTargetForBookings && !c.isReadOnly) ??
-      conn.calendars.find((c) => !c.isReadOnly);
-    if (cal) return { connection: conn, calendar: cal };
-  }
-  return null;
+  return pickTargetCalendar(connections);
 }
 
 /**
