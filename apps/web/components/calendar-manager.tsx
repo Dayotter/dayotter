@@ -5,7 +5,7 @@ import { Input } from "@/components/ui/input";
 import { useToast } from "@/components/ui/toast";
 import { Calendar, Check, Eye, EyeOff, Pencil, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 
 export interface ManagedCalendar {
   id: string;
@@ -47,6 +47,9 @@ function Pill({
   );
 }
 
+/** Window event announcing a new booking target, so every manager on the page agrees. */
+const BOOKING_TARGET_EVENT = "dayotter:booking-target-changed";
+
 /**
  * Manage a connection's calendars: rename, include/exclude from availability,
  * pick the booking write target, and hide from the list. Toggles update
@@ -56,6 +59,22 @@ function Pill({
 export function CalendarManager({ calendars }: { calendars: ManagedCalendar[] }) {
   const { toast } = useToast();
   const [items, setItems] = useState(calendars);
+
+  // The settings page renders one manager per connected account, but there is a
+  // single booking target across all of them. When another manager picks a
+  // target, clear ours too, so a stale "Bookings" pill doesn't stay lit.
+  useEffect(() => {
+    function onTargetChanged(e: Event) {
+      const id = (e as CustomEvent<{ id: string }>).detail?.id;
+      setItems((cur) =>
+        cur.some((c) => c.isTargetForBookings && c.id !== id)
+          ? cur.map((c) => (c.id === id ? c : { ...c, isTargetForBookings: false }))
+          : cur,
+      );
+    }
+    window.addEventListener(BOOKING_TARGET_EVENT, onTargetChanged);
+    return () => window.removeEventListener(BOOKING_TARGET_EVENT, onTargetChanged);
+  }, []);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [draftName, setDraftName] = useState("");
@@ -80,6 +99,9 @@ export function CalendarManager({ calendars }: { calendars: ManagedCalendar[] })
         body: JSON.stringify(body),
       });
       if (!res.ok) throw new Error("patch failed");
+      if (body.isTargetForBookings === true) {
+        window.dispatchEvent(new CustomEvent(BOOKING_TARGET_EVENT, { detail: { id } }));
+      }
       if (successMsg) toast({ title: successMsg, variant: "success" });
     } catch {
       setItems(prev); // roll back
