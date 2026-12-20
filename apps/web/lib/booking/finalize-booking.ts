@@ -249,6 +249,8 @@ export async function finalizeConfirmedBooking(
           locale: recipient === "host" ? hostLocale : attendeeLocale,
           booker: { name: attendee.name, email: attendee.email },
           addedAttendees: guests.map((email) => ({ email })),
+          // The booker's notes go to the host only.
+          bookerNotes: recipient === "host" ? notes : undefined,
         }),
         to,
       });
