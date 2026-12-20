@@ -18,6 +18,14 @@ export type LocationTypeValue = (typeof LOCATION_TYPES)[number];
 /** Location types that auto-generate a conference link (no detail needed). */
 export const AUTO_CONFERENCE: LocationTypeValue[] = ["google_meet", "ms_teams"];
 
+/** Video-meeting location types: the ones a team's host-preference mode may swap
+ * for the host's own platform. Phone, in-person and custom places are never swapped. */
+export const VIDEO_LOCATIONS: string[] = ["google_meet", "zoom", "ms_teams", "jitsi"];
+
+export function isVideoLocation(type: string | null | undefined): boolean {
+  return !!type && VIDEO_LOCATIONS.includes(type);
+}
+
 /** Location types where the host must supply a detail (link / number / address). */
 export const NEEDS_DETAIL: LocationTypeValue[] = ["phone", "in_person", "custom"];
 
