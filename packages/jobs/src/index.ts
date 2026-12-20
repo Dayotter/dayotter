@@ -277,3 +277,6 @@ export async function enqueueSync(job: SyncJob): Promise<void> {
     removeOnFail: true,
   });
 }
+export { clearBookingReminders } from "./reminders";
+export { emitWebhook, fanOutBookingLifecycle, finishCancellation } from "./lifecycle";
+export type { BookingDescriptor, CancelledBooking, WebhookEvent } from "./lifecycle";

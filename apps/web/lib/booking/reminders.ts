@@ -1,6 +1,6 @@
 import { DEFAULT_REMINDER_OFFSETS, logger } from "@dayotter/core";
 import { and, eq, getDb, inArray, schema } from "@dayotter/db";
-import { cancelReminder, scheduleReminder } from "@dayotter/jobs";
+import { scheduleReminder } from "@dayotter/jobs";
 
 /**
  * The reminder lead times (minutes before the event) to use for a host - their
@@ -16,19 +16,7 @@ export async function reminderOffsetsForHost(userId: string): Promise<number[]> 
   return offsets && offsets.length > 0 ? offsets : [...DEFAULT_REMINDER_OFFSETS];
 }
 
-/** Cancel pending reminder jobs and delete the rows for a booking. */
-export async function clearBookingReminders(bookingId: string): Promise<void> {
-  const db = getDb();
-  const existing = await db.query.scheduledReminders.findMany({
-    where: eq(schema.scheduledReminders.bookingId, bookingId),
-  });
-  await Promise.all(
-    existing.filter((r) => !r.sentAt).map((r) => cancelReminder(r.id).catch(() => {})),
-  );
-  await db
-    .delete(schema.scheduledReminders)
-    .where(eq(schema.scheduledReminders.bookingId, bookingId));
-}
+export { clearBookingReminders } from "@dayotter/jobs";
 
 /**
  * Schedule reminder jobs at each offset before `start` (past times skipped).

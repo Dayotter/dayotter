@@ -10,6 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@dayotter/core": "workspace:*",
+    "@dayotter/db": "workspace:*",
+    "@dayotter/plugin-host": "workspace:*",
     "bullmq": "^5.34.5",
     "ioredis": "^5.11.1"
   },
