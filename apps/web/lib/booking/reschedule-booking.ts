@@ -394,6 +394,9 @@ export async function rescheduleBookingSeries(
     where: and(
       eq(schema.bookings.recurrenceUid, target.recurrenceUid),
       ne(schema.bookings.status, "cancelled"),
+      // Exclude the target itself - a forward shift moved it past its own
+      // original start, so gt() would otherwise re-select it.
+      ne(schema.bookings.uid, uid),
       gt(schema.bookings.startsAt, target.startsAt),
     ),
     columns: { uid: true, startsAt: true },
