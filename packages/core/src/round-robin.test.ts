@@ -47,6 +47,28 @@ describe("roundRobinPick", () => {
     expect(roundRobinPick([c("a", 1, 2), c("b", 1, 2)])?.userId).toBe("a");
   });
 
+  it("gives the first booking to the highest-weighted host, whatever the id order", () => {
+    // Team weights 4/3/2/1, nobody booked yet: the weight-4 host wins although its
+    // id sorts last.
+    const team = [c("a-rita", 2, 0), c("b-daniel", 3, 0), c("c-dele", 1, 0), c("z-shad", 4, 0)];
+    expect(roundRobinPick(team)?.userId).toBe("z-shad");
+  });
+
+  it("splits a run of bookings in proportion to weight", () => {
+    const load: Record<string, number> = { s: 0, d: 0, r: 0, t: 0 };
+    const weight: Record<string, number> = { s: 4, d: 3, r: 2, t: 1 };
+    for (let i = 0; i < 10; i++) {
+      const p = roundRobinPick(Object.keys(load).map((k) => c(k, weight[k]!, load[k]!)));
+      load[p!.userId]!++;
+    }
+    expect(load).toEqual({ s: 4, d: 3, r: 2, t: 1 });
+  });
+
+  it("breaks an equal-share tie toward the higher priority", () => {
+    // (1+1)/2 == (0+1)/1 -> the priority-2 host wins.
+    expect(roundRobinPick([c("a", 1, 0), c("b", 2, 1)])?.userId).toBe("b");
+  });
+
   it("handles all-zero load without NaN", () => {
     const picked = roundRobinPick([c("b", 1, 0), c("a", 2, 0)]);
     expect(picked?.userId).toBe("a"); // 0/2 == 0/1 == 0 -> tie -> lowest userId
