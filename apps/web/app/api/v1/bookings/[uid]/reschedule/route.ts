@@ -1,4 +1,8 @@
-import { RescheduleError, rescheduleBooking } from "@/lib/booking/reschedule-booking";
+import {
+  RescheduleError,
+  rescheduleBooking,
+  rescheduleBookingSeries,
+} from "@/lib/booking/reschedule-booking";
 import { rescheduleInput } from "@/lib/booking/reschedule-input";
 import { withApiKey } from "@/lib/server/api-key";
 import { apiBooking } from "@/lib/server/api-scope";
@@ -17,8 +21,13 @@ export const POST = withApiKey(
     }
     const parsed = rescheduleInput.safeParse(await request.json().catch(() => null));
     if (!parsed.success) return NextResponse.json({ error: "Invalid start time" }, { status: 400 });
+    const reason = parsed.data.reason?.trim() || undefined;
     try {
-      await rescheduleBooking(uid, parsed.data.start, parsed.data.reason?.trim() || undefined);
+      if (parsed.data.scope === "series") {
+        const { moved, skipped } = await rescheduleBookingSeries(uid, parsed.data.start, reason);
+        return NextResponse.json({ uid, status: "rescheduled", moved, skipped });
+      }
+      await rescheduleBooking(uid, parsed.data.start, reason);
       return NextResponse.json({ uid, status: "rescheduled" });
     } catch (err) {
       if (err instanceof RescheduleError) {

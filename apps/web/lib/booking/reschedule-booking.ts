@@ -1,6 +1,6 @@
 import { env } from "@/lib/server/env";
 import { logger } from "@dayotter/core";
-import { and, eq, getDb, gte, lt, ne, schema, sql } from "@dayotter/db";
+import { and, eq, getDb, gt, gte, lt, ne, schema, sql } from "@dayotter/db";
 import { bookingRescheduled, resolveEmailLocale, sendEmail } from "@dayotter/emails";
 import { DateTime } from "luxon";
 import { reserveRuleBlocks } from "../automation/apply-rules";
@@ -329,4 +329,88 @@ export async function rescheduleBooking(
       err,
     });
   }
+}
+
+/**
+ * Plan a whole-series shift: move every sibling by the same millisecond delta.
+ * Ordered so an occurrence never lands on a sibling that is still sitting in its
+ * own original slot (a false conflict): moving in the vacating direction first
+ * means the slot a shifted occurrence targets is always already empty. A forward
+ * shift (deltaMs > 0) processes latest-first; a backward shift earliest-first.
+ */
+export function seriesShiftPlan(
+  siblings: { uid: string; startsAt: Date }[],
+  deltaMs: number,
+): { uid: string; newStart: Date }[] {
+  return [...siblings]
+    .sort((a, b) =>
+      deltaMs > 0
+        ? b.startsAt.getTime() - a.startsAt.getTime()
+        : a.startsAt.getTime() - b.startsAt.getTime(),
+    )
+    .map((s) => ({ uid: s.uid, newStart: new Date(s.startsAt.getTime() + deltaMs) }));
+}
+
+/**
+ * Reschedule a booking AND every later occurrence in its recurring series ("this
+ * and following"), shifting each by the same delta as the target move (Option A:
+ * shift-by-delta). Past occurrences are untouched. Falls back to a single
+ * reschedule for a non-recurring booking. The target moves first and a conflict
+ * there is a hard error (the host chose that exact time); a later occurrence that
+ * no longer fits after the shift is skipped and counted, never silently
+ * overlapped. Returns how many moved and how many were skipped. Mirrors
+ * cancelBookingSeries.
+ */
+export async function rescheduleBookingSeries(
+  uid: string,
+  newStartISO: string,
+  reason?: string,
+): Promise<{ moved: number; skipped: number }> {
+  const db = getDb();
+  const target = await db.query.bookings.findFirst({
+    where: eq(schema.bookings.uid, uid),
+    columns: { recurrenceUid: true, startsAt: true },
+  });
+
+  const newStart = new Date(newStartISO);
+  if (Number.isNaN(newStart.getTime())) throw new RescheduleError("Invalid time", 400);
+
+  // No target row (or a one-off): just move the single booking. rescheduleBooking
+  // throws its own 404 when the uid doesn't exist, as it does today.
+  if (!target || !target.recurrenceUid) {
+    await rescheduleBooking(uid, newStartISO, reason);
+    return { moved: 1, skipped: 0 };
+  }
+
+  // Move the target first; a conflict here is a hard error - the host explicitly
+  // chose this exact time - so let it propagate.
+  const deltaMs = newStart.getTime() - target.startsAt.getTime();
+  await rescheduleBooking(uid, newStartISO, reason);
+  let moved = 1;
+  let skipped = 0;
+
+  // Strictly-later live siblings (gt: the target already moved).
+  const siblings = await db.query.bookings.findMany({
+    where: and(
+      eq(schema.bookings.recurrenceUid, target.recurrenceUid),
+      ne(schema.bookings.status, "cancelled"),
+      gt(schema.bookings.startsAt, target.startsAt),
+    ),
+    columns: { uid: true, startsAt: true },
+  });
+
+  for (const step of seriesShiftPlan(siblings, deltaMs)) {
+    try {
+      await rescheduleBooking(step.uid, step.newStart.toISOString(), reason);
+      moved++;
+    } catch (err) {
+      if (err instanceof RescheduleError) {
+        skipped++;
+        continue;
+      }
+      throw err;
+    }
+  }
+
+  return { moved, skipped };
 }
