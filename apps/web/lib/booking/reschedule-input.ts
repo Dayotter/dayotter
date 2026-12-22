@@ -13,5 +13,7 @@ import { isoDateTimeWithOffset } from "./time-block";
 export const rescheduleInput = z.object({
   start: isoDateTimeWithOffset,
   reason: z.string().max(500).optional(),
+  /** "series" reschedules this and every later occurrence of a recurring booking. */
+  scope: z.enum(["one", "series"]).default("one"),
 });
 export type RescheduleInput = z.infer<typeof rescheduleInput>;

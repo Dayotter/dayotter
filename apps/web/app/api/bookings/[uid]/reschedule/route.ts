@@ -1,4 +1,8 @@
-import { RescheduleError, rescheduleBooking } from "@/lib/booking/reschedule-booking";
+import {
+  RescheduleError,
+  rescheduleBooking,
+  rescheduleBookingSeries,
+} from "@/lib/booking/reschedule-booking";
 import { rescheduleInput } from "@/lib/booking/reschedule-input";
 import { enforceRateLimit } from "@/lib/server/rate-limit";
 import { NextResponse } from "next/server";
@@ -22,8 +26,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ uid
     return NextResponse.json({ error: "Invalid start time" }, { status: 400 });
   }
 
+  const reason = parsed.data.reason?.trim() || undefined;
   try {
-    await rescheduleBooking(uid, parsed.data.start, parsed.data.reason?.trim() || undefined);
+    if (parsed.data.scope === "series") {
+      const { moved, skipped } = await rescheduleBookingSeries(uid, parsed.data.start, reason);
+      return NextResponse.json({ ok: true, moved, skipped, url: `/booking/${uid}` });
+    }
+    await rescheduleBooking(uid, parsed.data.start, reason);
     return NextResponse.json({ ok: true, url: `/booking/${uid}` });
   } catch (err) {
     if (err instanceof RescheduleError) {
