@@ -407,34 +407,39 @@ export async function finalizePoll(
     const et = [...owned].sort((a, b) => score(b) - score(a))[0];
     if (et) {
       const locationType = poll.location && poll.location in LOCATION_LABELS ? poll.location : null;
-      const [row] = await db
-        .insert(schema.bookings)
-        .values({
-          organizationId: et.organizationId,
-          eventTypeId: et.id,
-          hostId,
-          title: poll.title,
-          description: poll.description,
-          startsAt: start,
-          endsAt: end,
-          timezone: hostTz,
-          status: "confirmed",
-          location: createConference ? null : (locationLabel ?? null),
-          locationType: locationType as typeof schema.bookings.$inferInsert.locationType,
-          uid: randomUUID(),
-          // The host picked this time knowingly from the poll results.
-          allowOverlap: true,
-        })
-        .returning();
-      booking = row ?? null;
-      if (booking && attendees.length > 0) {
-        const bookingId = booking.id;
-        await db
-          .insert(schema.bookingAttendees)
-          .values(
-            attendees.map((a) => ({ bookingId, email: a.email, name: a.name, timezone: hostTz })),
-          );
-      }
+      // One transaction so the booking row and its attendees commit together: a
+      // failed attendees insert must not leave an orphan "confirmed" booking
+      // holding the host's slot while the catch below falls back to calendar-only.
+      booking = await db.transaction(async (tx) => {
+        const [row] = await tx
+          .insert(schema.bookings)
+          .values({
+            organizationId: et.organizationId,
+            eventTypeId: et.id,
+            hostId,
+            title: poll.title,
+            description: poll.description,
+            startsAt: start,
+            endsAt: end,
+            timezone: hostTz,
+            status: "confirmed",
+            location: createConference ? null : (locationLabel ?? null),
+            locationType: locationType as typeof schema.bookings.$inferInsert.locationType,
+            uid: randomUUID(),
+            // The host picked this time knowingly from the poll results.
+            allowOverlap: true,
+          })
+          .returning();
+        if (row && attendees.length > 0) {
+          const bookingId = row.id;
+          await tx
+            .insert(schema.bookingAttendees)
+            .values(
+              attendees.map((a) => ({ bookingId, email: a.email, name: a.name, timezone: hostTz })),
+            );
+        }
+        return row ?? null;
+      });
     }
   } catch (err) {
     logger.error("poll finalize booking failed", { event: "poll_booking_failed", pollId, err });
