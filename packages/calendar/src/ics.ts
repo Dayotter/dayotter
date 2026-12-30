@@ -11,7 +11,8 @@ import type { BusyInterval, SyncedEvent } from "./types";
  */
 
 const MAX_BYTES = 3_000_000; // 3 MB - plenty for a personal calendar feed
-const TIMEOUT_MS = 8_000;
+const TIMEOUT_MS = 8_000; // per-socket INACTIVITY timeout
+const DEADLINE_MS = 20_000; // total wall-clock budget for the whole download (+ redirects)
 const MAX_REDIRECTS = 3;
 
 /**
@@ -20,10 +21,16 @@ const MAX_REDIRECTS = 3;
  * public IP (defeats DNS-rebinding), a size + time cap, and manual redirect
  * handling that re-validates every hop. `webcal://` is rewritten to `https://`.
  */
-export async function fetchIcsFeed(rawUrl: string, redirectsLeft = MAX_REDIRECTS): Promise<string> {
+export async function fetchIcsFeed(
+  rawUrl: string,
+  redirectsLeft = MAX_REDIRECTS,
+  deadline = Date.now() + DEADLINE_MS,
+): Promise<string> {
   const normalized = rawUrl.trim().replace(/^webcal:\/\//i, "https://");
   const url = assertPublicHttpUrl(normalized, { requireHttps: true });
   const pinned = await resolvePublicIp(url.hostname);
+  const budget = deadline - Date.now();
+  if (budget <= 0) throw new Error("feed timed out");
 
   return await new Promise<string>((resolve, reject) => {
     const req = https.request(
@@ -39,27 +46,35 @@ export async function fetchIcsFeed(rawUrl: string, redirectsLeft = MAX_REDIRECTS
       (res) => {
         const status = res.statusCode ?? 0;
         // Follow a redirect, but re-validate the new URL through the SSRF guard.
+        // The deadline carries over so a redirect chain can't reset the budget.
         if (status >= 300 && status < 400 && res.headers.location) {
           res.resume();
           if (redirectsLeft <= 0) return reject(new Error("too many redirects"));
           const next = new URL(res.headers.location, url).toString();
-          fetchIcsFeed(next, redirectsLeft - 1).then(resolve, reject);
+          fetchIcsFeed(next, redirectsLeft - 1, deadline).then(resolve, reject);
           return;
         }
         if (status !== 200) {
           res.resume();
           return reject(new Error(`feed returned ${status}`));
         }
+        // Copy into ONE preallocated buffer, not an array of per-chunk Buffers: a
+        // feed streamed in millions of 1-byte chunks would otherwise create a
+        // Buffer each and exhaust the heap long before MAX_BYTES was reached.
+        const buf = Buffer.allocUnsafe(MAX_BYTES);
         let bytes = 0;
-        const chunks: Buffer[] = [];
         res.on("data", (c: Buffer) => {
+          if (bytes + c.length > MAX_BYTES) return req.destroy(new Error("feed too large"));
+          c.copy(buf, bytes);
           bytes += c.length;
-          if (bytes > MAX_BYTES) req.destroy(new Error("feed too large"));
-          else chunks.push(c);
         });
-        res.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+        res.on("end", () => resolve(buf.toString("utf8", 0, bytes)));
       },
     );
+    // Total wall-clock deadline. The socket `timeout` only fires on INACTIVITY, so
+    // a server dripping one byte every few seconds would never be cut off.
+    const deadlineTimer = setTimeout(() => req.destroy(new Error("feed timed out")), budget);
+    req.on("close", () => clearTimeout(deadlineTimer));
     req.on("timeout", () => req.destroy(new Error("feed timed out")));
     req.on("error", reject);
     req.end();
