@@ -2,10 +2,25 @@ import { rateLimit } from "@dayotter/jobs";
 import { NextResponse } from "next/server";
 import { env } from "./env";
 
-/** Best-effort client IP from the proxy chain. */
+/**
+ * Best-effort client IP from the proxy chain. Takes the LAST X-Forwarded-For
+ * hop, not the first: the nearest proxy (our shipped nginx/Caddy and the PaaS
+ * routers all append in that mode) puts the real peer there, while a visitor can
+ * forge any number of leftmost entries. Trusting entry[0] let a caller rotate the
+ * header to get a fresh rate-limit bucket per request and brute-force booking
+ * access codes. Falls through to x-real-ip when XFF is all blank.
+ * shortcut: assumes a single trusted append-mode proxy (our deploy topology); if
+ * run behind N chained proxies, switch to a configurable trusted-hop count.
+ */
 export function clientIp(req: Request): string {
   const xff = req.headers.get("x-forwarded-for");
-  if (xff) return xff.split(",")[0]?.trim() || "unknown";
+  if (xff) {
+    const hops = xff.split(",");
+    for (let i = hops.length - 1; i >= 0; i--) {
+      const ip = hops[i]?.trim();
+      if (ip) return ip;
+    }
+  }
   return req.headers.get("x-real-ip") ?? "unknown";
 }
 
