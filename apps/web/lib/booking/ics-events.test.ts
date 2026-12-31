@@ -111,4 +111,35 @@ describe("parseIcsEvents (@dayotter/calendar)", () => {
   it("returns [] for junk input", () => {
     expect(parseIcsEvents("not a calendar", FROM, TO)).toEqual([]);
   });
+
+  // DoS guard: a rule that would iterate forever (per-second, or an ancient
+  // DTSTART with sub-minute expansion) is skipped before expansion. Without the
+  // guard the MINUTELY-from-2020 case alone would hang this test. Each pathological
+  // event is dropped; a normal daily series alongside it still expands.
+  const dangerous = (uid: string, dtstart: string, rrule: string) =>
+    `BEGIN:VEVENT\nUID:${uid}\nDTSTART:${dtstart}\nDTEND:${dtstart}\nRRULE:${rrule}\nSUMMARY:x\nEND:VEVENT\n`;
+  const DOS_ICS = `BEGIN:VCALENDAR\nVERSION:2.0\nPRODID:-//t//EN\n${dangerous(
+    "secondly@test",
+    "20260711T090000Z",
+    "FREQ=SECONDLY",
+  )}${dangerous("minutely@test", "20200101T090000Z", "FREQ=MINUTELY")}${dangerous(
+    "bysecond@test",
+    "20260711T090000Z",
+    "FREQ=DAILY;BYHOUR=0,1,2;BYSECOND=0,15,30,45",
+  )}${
+    // A legitimate daily standup in the window - must still expand.
+    dangerous("ok-daily@test", "20260711T090000Z", "FREQ=DAILY;COUNT=3")
+  }END:VCALENDAR`;
+
+  it("skips ruinous recurrence rules but keeps a normal series", () => {
+    const started = Date.now();
+    const events = parseIcsEvents(DOS_ICS, FROM, TO);
+    expect(Date.now() - started).toBeLessThan(2000); // bounded, not a hung walk
+
+    const byRule = new Set(events.map((e) => e.recurringEventId));
+    expect(byRule.has("secondly@test")).toBe(false);
+    expect(byRule.has("minutely@test")).toBe(false);
+    expect(byRule.has("bysecond@test")).toBe(false);
+    expect(events.filter((e) => e.recurringEventId === "ok-daily@test")).toHaveLength(3);
+  });
 });

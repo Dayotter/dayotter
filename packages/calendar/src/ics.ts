@@ -86,6 +86,67 @@ function asDate(d: unknown): Date | null {
   return d instanceof Date && !Number.isNaN(d.getTime()) ? d : null;
 }
 
+// Recurrence-expansion safety. parseIcsEvents is reachable by unauthenticated
+// callers (the SavvyCal overlay, POST /api/overlay), and node-ical's rrule walks
+// period by period from DTSTART synchronously - so a per-second rule, or one with
+// an ancient DTSTART, can peg the event loop for every user from one request.
+const MAX_VEVENTS = 10_000; // stop reading a feed with absurdly many events
+const MAX_RRULE_EXPANSION = 50_000; // skip a rule whose estimated DTSTART..to walk exceeds this
+// rrule FREQ enum: YEARLY=0 MONTHLY=1 WEEKLY=2 DAILY=3 HOURLY=4 MINUTELY=5 SECONDLY=6.
+const RRULE_FREQ_MINUTELY = 5;
+const RRULE_PERIOD_MS = [31_536_000_000, 2_592_000_000, 604_800_000, 86_400_000, 3_600_000];
+
+/** The subset of rrule's normalized options we read to estimate expansion cost. */
+interface RRuleOptions {
+  freq?: number;
+  interval?: number;
+  dtstart?: Date;
+  bysecond?: number[] | null;
+  byminute?: number[] | null;
+  byhour?: number[] | null;
+  byweekday?: unknown[] | null;
+  bymonthday?: number[] | null;
+  byyearday?: number[] | null;
+  byweekno?: number[] | null;
+  bymonth?: number[] | null;
+  bysetpos?: number[] | null;
+}
+
+/**
+ * Whether expanding this RRULE inline is unsafe. The walk from DTSTART is
+ * synchronous and uninterruptible (an occurrence cap can't stop it - it only
+ * fires for in-window dates, after the pre-window walk is already done), so bound
+ * the work BEFORE calling between(): reject minute/second frequencies and
+ * sub-minute enumeration outright (no legitimate busy-calendar use, ruinous to
+ * expand), and estimate the DTSTART..to expansion for coarser rules. Deliberately
+ * conservative - an over-estimate only skips a pathological event, never a normal
+ * recurring meeting.
+ */
+function rruleExpansionTooLarge(options: RRuleOptions | undefined, from: Date, to: Date): boolean {
+  if (!options || typeof options.freq !== "number") return false;
+  if (options.freq >= RRULE_FREQ_MINUTELY) return true;
+  // node-ical auto-fills bysecond/byminute/byhour with the DTSTART's own time
+  // (a single value), which is normal; only MULTIPLE seconds mean sub-minute
+  // enumeration (e.g. BYSECOND=0,15,30,45), which is the ruinous case.
+  if ((options.bysecond?.length ?? 0) > 1) return true;
+  const start = options.dtstart instanceof Date ? options.dtstart.getTime() : from.getTime();
+  const spanMs = to.getTime() - Math.min(start, from.getTime());
+  if (spanMs <= 0) return false;
+  const periodMs =
+    (RRULE_PERIOD_MS[options.freq] ?? 86_400_000) * Math.max(1, options.interval || 1);
+  // Over-count candidates per period by multiplying every BY-expansion present.
+  const perPeriod =
+    (options.bymonth?.length || 1) *
+    (options.byweekno?.length || 1) *
+    (options.byyearday?.length || 1) *
+    (options.bymonthday?.length || 1) *
+    (options.byweekday?.length || 1) *
+    (options.byhour?.length || 1) *
+    (options.byminute?.length || 1) *
+    (options.bysetpos?.length || 1);
+  return (spanMs / periodMs) * perPeriod > MAX_RRULE_EXPANSION;
+}
+
 interface RawVEvent {
   type?: string;
   uid?: string;
@@ -96,7 +157,10 @@ interface RawVEvent {
   end?: unknown;
   transparency?: string;
   status?: string;
-  rrule?: { between: (a: Date, b: Date, inc?: boolean) => Date[] };
+  rrule?: {
+    between: (a: Date, b: Date, inc?: boolean) => Date[];
+    options?: RRuleOptions;
+  };
   exdate?: Record<string, unknown>;
   recurrences?: Record<
     string,
@@ -123,10 +187,12 @@ export function parseIcsEvents(icsText: string, from: Date, to: Date): SyncedEve
 
   const out: SyncedEvent[] = [];
   const overlaps = (s: Date, e: Date) => s < to && e > from;
+  let vevents = 0;
 
   for (const key of Object.keys(data)) {
     const ev = data[key] as RawVEvent;
     if (!ev || ev.type !== "VEVENT") continue;
+    if (++vevents > MAX_VEVENTS) break; // a feed with absurdly many events
     if (ev.status === "CANCELLED") continue;
 
     const start = asDate(ev.start);
@@ -145,6 +211,10 @@ export function parseIcsEvents(icsText: string, from: Date, to: Date): SyncedEve
     } satisfies Partial<SyncedEvent>;
 
     if (ev.rrule) {
+      // Skip a rule that would be ruinous to expand inline rather than block the
+      // event loop for every user. A pathological recurring event just won't show
+      // as busy; the rest of the feed is unaffected.
+      if (rruleExpansionTooLarge(ev.rrule.options, from, to)) continue;
       const exdates = new Set(
         Object.values(ev.exdate ?? {})
           .map((d) => asDate(d)?.getTime())
