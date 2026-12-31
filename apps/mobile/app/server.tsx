@@ -51,13 +51,16 @@ export default function ServerScreen() {
 
   /** Sessions are per-server, so a switch signs out and returns to sign-in. */
   async function switchTo(target: string) {
-    const changed = target !== getServerUrl();
-    await setServerUrl(target);
-    if (!changed) {
+    if (target === getServerUrl()) {
       router.back();
       return;
     }
+    // Sign out against the CURRENT server BEFORE repointing. signOut() uses the
+    // auth client built for the active server URL, so changing the URL first
+    // would rebuild the client against the new origin and post this server's
+    // session cookie there.
     if (user) await signOut();
+    await setServerUrl(target);
     router.replace("/sign-in");
   }
 
@@ -76,9 +79,18 @@ export default function ServerScreen() {
 
   async function reset() {
     setSaving(true);
+    // Already on the default server: nothing to repoint, keep the session.
+    if (getServerUrl() === DEFAULT_SERVER_URL) {
+      setSaving(false);
+      router.back();
+      return;
+    }
+    // Sign out against the current custom server BEFORE forgetting it, so its
+    // session cookie isn't carried to the default origin or left behind active.
+    if (user) await signOut();
     await resetServerUrl();
     setUrl(DEFAULT_SERVER_URL);
-    await switchTo(DEFAULT_SERVER_URL);
+    router.replace("/sign-in");
     setSaving(false);
   }
 
